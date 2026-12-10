@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Q-SYS Lua Editor</title>
+  <style>
+    :root { color-scheme: light dark; font: 14px system-ui, sans-serif }
+    body { margin: 0; display: flex; flex-direction: column; height: 100dvh; overflow: hidden }
+    header, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px;
+      background: color-mix(in srgb, CanvasText 6%, Canvas); }
+    h1 { font-size: 15px; margin: 0 8px 0 0 }
+    label { display: flex; gap: 6px; align-items: center }
+    select { max-width: min(42vw, 28em) }
+    select, button { font: inherit; padding: 4px 8px }
+    #toolbar { height: 30px; min-height: 30px; box-sizing: border-box; flex: none;
+      flex-wrap: nowrap; gap: 6px; padding: 3px 8px; font-size: 12px }
+    #toolbar h1 { font-size: 12px; margin: 0 2px 0 0; white-space: nowrap; flex: none }
+    #toolbar button, #toolbar select { height: 22px; box-sizing: border-box; padding: 1px 5px }
+    #toolbar button { flex: none }
+    #target { flex: 1 1 150px; min-width: 70px; max-width: 220px }
+    #controller-status, #toolbar #dirty { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px }
+    #controller-status { max-width: 140px; min-width: 30px; flex: 0 1 auto }
+    #controller-status::before { content: ""; display: inline-block; width: 7px; height: 7px;
+      border-radius: 50%; margin-inline-end: 4px; background: GrayText }
+    #controller-status[data-state="ok"]::before { background: #35a35b }
+    #controller-status[data-state="fault"]::before { background: #e75656 }
+    #controller-status[data-state="warning"]::before { background: #d69928 }
+    #toolbar #dirty { max-width: 180px; min-width: 0; flex: 0 1 auto }
+    #apply:not(:disabled) { background: #007568; color: white; border: 1px solid #00665a; border-radius: 3px }
+    #dirty { margin-inline-start: auto; font-size: 12px }
+    #workspace { display: grid; grid-template-columns: minmax(0, 1fr) 120px; min-height: 80px; min-width: 0; flex: 1 }
+    #editor { min-width: 0; min-height: 0; overflow: hidden }
+    #minimap { position: relative; overflow-y: auto; overflow-x: hidden; min-height: 0;
+      background: color-mix(in srgb, CanvasText 5%, Canvas); color: color-mix(in srgb, CanvasText 65%, Canvas);
+      cursor: pointer; touch-action: none }
+    #minimap canvas { display: block; width: 100% }
+    .minimap-viewport { position: absolute; left: 0; right: 0; box-sizing: border-box; pointer-events: none;
+      border: 1px solid color-mix(in srgb, CanvasText 45%, transparent); background: color-mix(in srgb, CanvasText 12%, transparent) }
+    #debug-resize { height: 6px; flex: none; cursor: ns-resize; touch-action: none;
+      background: color-mix(in srgb, CanvasText 15%, Canvas) }
+    #debug-resize:hover, #debug-resize:focus { background: #007568; outline: none }
+    #debug-panel { max-height: calc(100dvh - 170px); min-height: 80px; height: 180px; overflow: hidden;
+      display: flex; flex-direction: column; flex: none }
+    #debug-panel header { font-size: 12px; padding-block: 4px; flex: none }
+    #debug-state { flex: 1; min-width: 0 }
+    #debug-panel button, #debug-panel select { font-size: 12px; padding: 2px 6px }
+    #debug-log { margin: 0; padding: 8px 14px; overflow: auto; white-space: pre; tab-size: 4;
+      font: 12px/1.5 ui-monospace, Consolas, monospace; flex: 1; min-height: 0; resize: none; border: 0;
+      background: Canvas; color: CanvasText; outline-offset: -2px }
+    #editor-menu { position: fixed; z-index: 20; padding: 4px; background: Canvas; color: CanvasText;
+      border: 1px solid GrayText; box-shadow: 0 2px 8px #0004; max-height: 90dvh; overflow-y: auto }
+    #editor-menu button { display: block; width: 100%; text-align: left; background: transparent; color: inherit;
+      border: 0; padding: 5px 16px; border-radius: 2px }
+    #editor-menu button:focus, #editor-menu button:hover { background: Highlight; color: HighlightText }
+    #editor-menu button:disabled { opacity: .5 }
+    .cm-editor { height: 100% }
+    .cm-editor .cm-panels-top { position: absolute; top: 0; left: auto; right: 12px; width: max-content;
+      z-index: 5; max-width: calc(100% - 24px);
+      box-shadow: 0 2px 8px #0004; border: 1px solid GrayText; border-radius: 0 0 4px 4px }
+    .cm-editor .cm-search { font: 12px system-ui, sans-serif; padding: 6px 26px 6px 6px !important; max-width: 400px }
+    .cm-editor .cm-search input, .cm-editor .cm-search button { font: inherit; max-width: 130px }
+    .cm-editor .cm-search label { display: inline-flex; gap: 2px; margin-inline-end: 4px }
+    .cm-editor .cm-search button { padding: 1px 5px }
+    .cm-scroller { font-family: ui-monospace, Consolas, monospace !important; line-height: 1.5 !important }
+    .cm-lintRange-error { background-image: none !important; text-decoration: underline wavy #e75656 }
+    .cm-completionInfo { white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace }
+    footer { font-size: 12px }
+    footer a { margin-inline-start: auto; color: LinkText }
+    #status[data-error] { font-weight: 650 }
+    #dirty[data-state="remote"] { color: #b44800; font-weight: 650 }
+    #dirty[data-state="unknown"] { color: GrayText }
+    @media (prefers-color-scheme: dark) { #dirty[data-state="remote"] { color: #ffba77 } }
+  </style>
+  <script defer src="/editor.js"></script>
+</head>
+<body>
+  <header id="toolbar">
+    <h1>Lua Editor</h1>
+    <select id="target" aria-label="Script component" disabled><option value="">Select a script</option></select>
+    <button id="reload" type="button" disabled>Reload</button>
+    <button id="apply" type="button" disabled title="Apply to the script component (Ctrl+R or Ctrl+S; Command also supported)">Apply</button>
+    <button id="script-start" type="button" disabled title="Start the source already stored in the script component">Start</button>
+    <button id="script-stop" type="button" disabled>Stop</button>
+    <span id="controller-status" role="status" aria-label="Controller status" title="No controller selected">No controller</span>
+    <span id="dirty" role="status"></span>
+  </header>
+  <main id="workspace" aria-label="Lua editor">
+    <div id="editor"></div>
+    <div id="minimap"></div>
+  </main>
+  <div id="debug-resize" role="separator" aria-label="Resize debug area" aria-orientation="horizontal"
+    aria-controls="debug-panel" aria-valuemin="80" aria-valuenow="180" tabindex="0"></div>
+  <section id="debug-panel" aria-label="Script debug">
+    <header>
+      <strong>Debug output</strong><span id="debug-state" role="status">Select a controller.</span>
+      <select id="debug-mode" aria-label="Debug display mode">
+        <option value="text">Text</option><option value="mixed">Visible characters</option><option value="hex">Hex</option>
+      </select>
+      <button id="debug-copy" type="button" title="Copy the retained debug history">Copy all</button>
+      <button id="debug-clear" type="button" disabled title="Clear the script component's debug history">Clear</button>
+    </header>
+    <textarea id="debug-log" aria-label="Script debug log" readonly spellcheck="false" wrap="off"></textarea>
+  </section>
+  <div id="editor-menu" role="menu" aria-label="Editor actions" hidden></div>
+  <footer>
+    <span id="status" role="status">Connecting to emulation...</span>
+    <a href="/licenses" target="_blank" rel="noopener noreferrer">Open-source licenses</a>
+  </footer>
+</body>
+</html>
